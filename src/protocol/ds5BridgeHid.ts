@@ -1,5 +1,6 @@
 import {
   ConfigBody,
+  CONFIG_BODY_VERSION,
   FEATURE_REPORT_PAYLOAD_SIZE,
   decodeConfigBody,
   encodeConfigBody,
@@ -34,6 +35,7 @@ const REPORT_GET_CONFIG = 0xf7;
 const REPORT_GET_FIRMWARE_VERSION = 0xf8;
 const REPORT_GET_SIGNAL_STRENGTH = 0xf9;
 const CMD_UPDATE_CONFIG = 0x01;
+const CMD_UPDATE_CONFIG_V6 = 0x06;
 const CMD_SAVE_TO_FLASH = 0x02;
 const CMD_RECONNECT_USB = 0x03;
 const CMD_SHORTCUT_LEARNING = 0x05;
@@ -126,8 +128,9 @@ export class Ds5BridgeHidClient {
 
   async applyConfig(config: ConfigBody): Promise<ConfigBody> {
     await this.open();
-    const body = encodeConfigBody(config);
-    const report = commandReport(CMD_UPDATE_CONFIG);
+    const current = await this.device.receiveFeatureReport(REPORT_GET_CONFIG);
+    const body = encodeConfigBody(config, current);
+    const report = commandReport(body[0] === CONFIG_BODY_VERSION ? CMD_UPDATE_CONFIG_V6 : CMD_UPDATE_CONFIG);
     report.set(body, 1);
     await this.device.sendFeatureReport(REPORT_SET_CONFIG, report);
     await settleFeatureReport();
@@ -237,7 +240,7 @@ function commandReport(command: number, payload = 0x00): Uint8Array<ArrayBuffer>
 }
 
 function settleFeatureReport(): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, HID_SET_REPORT_DELAY_MS));
+  return new Promise((resolve) => setTimeout(resolve, HID_SET_REPORT_DELAY_MS));
 }
 
 function decodeFirmwareVersion(source: ArrayBuffer | DataView | Uint8Array): string {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Ds5BridgeHidClient } from "../src/protocol/ds5BridgeHid";
 import {
   CONFIG_BODY_SIZE,
   CONFIG_BODY_VERSION,
@@ -24,17 +25,18 @@ const customized: ConfigBody = {
 };
 
 describe("config body wire layout", () => {
-  test("keeps version 5 and extends the body to 26 bytes", () => {
+  test("places brightness after the six touchpad settings in version 6", () => {
     const bytes = encodeConfigBody(customized);
 
-    expect(CONFIG_BODY_VERSION).toBe(5);
-    expect(CONFIG_BODY_SIZE).toBe(26);
-    expect(bytes.length).toBe(26);
-    expect(bytes[0]).toBe(5);
+    expect(CONFIG_BODY_VERSION).toBe(6);
+    expect(CONFIG_BODY_SIZE).toBe(32);
+    expect(bytes.length).toBe(32);
+    expect(bytes[0]).toBe(6);
     expect(bytes[22]).toBe(1); // packet_mode
     expect(bytes[23]).toBe(1); // disconnect_on_dock
     expect(bytes[24]).toBe(1); // sleep_on_dock
-    expect(bytes[25]).toBe(2); // led_brightness
+    expect(bytes[25]).toBe(0); // touchpad_mouse
+    expect(bytes[31]).toBe(2); // led_brightness
   });
 
   test("round-trips the new packet fields, with and without a report id prefix", () => {
@@ -44,15 +46,55 @@ describe("config body wire layout", () => {
 
   test("decodes legacy 24-byte and 25-byte config bodies with trailing fields defaulting", () => {
     const legacy24 = encodeConfigBody(customized).slice(0, 24);
-    expect(decodeConfigBody(legacy24)).toEqual({ ...customized, sleepOnDock: false, ledBrightness: 0 });
+    legacy24[0] = 5;
+    expect(decodeConfigBody(legacy24)).toEqual({ ...customized, sleepOnDock: false, ledBrightness: null });
     expect(decodeConfigBody(new Uint8Array([0xf7, ...legacy24]))).toEqual({
       ...customized,
       sleepOnDock: false,
-      ledBrightness: 0,
+      ledBrightness: null,
     });
 
     const legacy25 = encodeConfigBody(customized).slice(0, 25);
-    expect(decodeConfigBody(legacy25)).toEqual({ ...customized, ledBrightness: 0 });
+    legacy25[0] = 5;
+    expect(decodeConfigBody(legacy25)).toEqual({ ...customized, ledBrightness: null });
+  });
+
+  test("rejects truncated version 6 reports", () => {
+    expect(() => decodeConfigBody(encodeConfigBody(customized).slice(0, 31))).toThrow("invalidBytes");
+  });
+
+  test.each([
+    { version: 5, tail: [3], command: 1 },
+    { version: 5, tail: [2, 13, 12, 1, 1, 4], command: 1 },
+    { version: 6, tail: [2, 13, 12, 1, 1, 4, 1], command: 6 },
+  ])("applies settings without overwriting existing touchpad or legacy LED bytes (%j)", async ({
+    version, tail, command,
+  }) => {
+    const current = new Uint8Array(64);
+    current[0] = 0xf7;
+    current.set(encodeConfigBody(customized).subarray(0, 25), 1);
+    current[1] = version;
+    current.set(tail, 26);
+    const writes: Uint8Array[] = [];
+    const device = {
+      opened: true,
+      receiveFeatureReport: async () => new DataView(current.buffer),
+      sendFeatureReport: async (id: number, report: Uint8Array) => {
+        expect(id).toBe(0xf6);
+        writes.push(report);
+        current.set(report.subarray(1), 1);
+      },
+    } as unknown as HIDDevice;
+    const client = new Ds5BridgeHidClient(device);
+    const existing = await client.readConfig();
+    expect(existing.ledBrightness).toBe(version === 6 ? 1 : null);
+    const applied = await client.applyConfig({ ...existing, inactiveTime: 35, ledBrightness: 3 });
+    expect(applied.inactiveTime).toBe(35);
+    expect(applied.ledBrightness).toBe(version === 6 ? 3 : null);
+    expect(writes).toHaveLength(1);
+    expect(writes[0][0]).toBe(command);
+    const expectedTail = version === 6 ? [...tail.slice(0, -1), 3] : tail;
+    expect([...writes[0].subarray(26, 26 + tail.length)]).toEqual(expectedTail);
   });
 
   test("accepts both the 1000 Hz and the real-time polling modes", () => {

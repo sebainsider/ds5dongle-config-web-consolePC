@@ -230,13 +230,15 @@ export function ConfigPanel({ bridge }: ConfigPanelProps) {
                 disabled={controlsDisabled}
                 onChange={(value) => bridge.setDraftField("disablePicoLed", value)}
               />
-              <LedBrightnessControl
-                label={t("config.ledBrightness")}
-                value={bridge.draft.ledBrightness}
-                helpContent={t("config.help.ledBrightness")}
-                disabled={controlsDisabled}
-                onChange={(value) => bridge.setDraftField("ledBrightness", value)}
-              />
+              {bridge.draft.ledBrightness !== null && (
+                <LedBrightnessControl
+                  label={t("config.ledBrightness")}
+                  value={bridge.draft.ledBrightness}
+                  helpContent={t("config.help.ledBrightness")}
+                  disabled={controlsDisabled}
+                  onChange={(value) => bridge.setDraftField("ledBrightness", value)}
+                />
+              )}
               <ToggleControl
                 label={t("config.enableWake")}
                 value={bridge.draft.enableWake}

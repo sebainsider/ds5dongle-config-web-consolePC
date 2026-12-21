@@ -1,6 +1,9 @@
-export const CONFIG_BODY_VERSION = 5;
-export const CONFIG_BODY_SIZE = 26;
+export const CONFIG_BODY_VERSION = 6;
+export const CONFIG_BODY_SIZE = 32;
+const LEGACY_CONFIG_BODY_VERSION = 5;
 const MIN_CONFIG_BODY_SIZE = 24;
+const TOUCHPAD_OFFSET = 25;
+const LED_BRIGHTNESS_OFFSET = 31;
 export const FEATURE_REPORT_PAYLOAD_SIZE = 63;
 
 export type PollingRateMode = 0 | 1 | 2 | 3;
@@ -48,7 +51,7 @@ export interface ConfigBody {
   packetMode: PacketMode;
   disconnectOnDock: boolean;
   sleepOnDock: boolean;
-  ledBrightness: LedBrightnessMode;
+  ledBrightness: LedBrightnessMode | null;
 }
 
 export interface ConfigValidationIssue {
@@ -117,48 +120,48 @@ export const LED_BRIGHTNESS_OPTIONS: Array<{
 ];
 
 export function decodeConfigBody(source: ArrayBuffer | DataView | Uint8Array): ConfigBody {
-  const bytes = toUint8Array(source);
-  const candidates = bytes.byteLength >= MIN_CONFIG_BODY_SIZE + 1 ? [0, 1] : [0];
-  const parsed = candidates
-    .map((offset) => decodeAt(bytes, offset))
-    .filter((candidate): candidate is DecodedConfigCandidate => Boolean(candidate));
-  const versionMatched = parsed.filter(({ version }) => version === CONFIG_BODY_VERSION);
-  const valid = versionMatched.find(({ config }) => validateConfig(config).length === 0);
-
-  if (valid) {
-    return valid.config;
+  const raw = toUint8Array(source);
+  const bytes = raw[0] === 0xf7 ? raw.subarray(1) : raw;
+  const version = bytes[0];
+  const expected = version === CONFIG_BODY_VERSION ? CONFIG_BODY_SIZE : MIN_CONFIG_BODY_SIZE;
+  if (bytes.length < expected) {
+    throw new ConfigDecodeError("invalidBytes", { count: bytes.length, expected });
   }
-
-  if (versionMatched[0]) {
-    throw new ConfigDecodeError("invalidConfig", {
-      issues: validateConfig(versionMatched[0].config).map((issue) => issue.field),
-    });
-  }
-
-  if (parsed[0]) {
+  if (version !== CONFIG_BODY_VERSION && version !== LEGACY_CONFIG_BODY_VERSION) {
     throw new ConfigDecodeError("versionMismatch", {
-      actual: uniqueVersions(parsed.map(({ version }) => version)).join(", "),
+      actual: version,
       expected: CONFIG_BODY_VERSION,
     });
   }
-
-  throw new ConfigDecodeError("invalidBytes", {
-    count: bytes.byteLength,
-    expected: CONFIG_BODY_SIZE,
-  });
+  const config = decodeFields(bytes);
+  assertValidConfig(config);
+  return config;
 }
 
-export function encodeConfigBody(config: ConfigBody): Uint8Array<ArrayBuffer> {
+function assertValidConfig(config: ConfigBody): void {
   const issues = validateConfig(config);
   if (issues.length > 0) {
     throw new ConfigDecodeError("invalidConfig", {
       issues: issues.map((issue) => issue.field),
     });
   }
+}
 
-  const bytes = new Uint8Array(new ArrayBuffer(CONFIG_BODY_SIZE));
+export function encodeConfigBody(config: ConfigBody, current?: DataView): Uint8Array<ArrayBuffer> {
+  assertValidConfig(config);
+  if (current) {
+    decodeConfigBody(current);
+  }
+  const raw = current ? toUint8Array(current) : undefined;
+  const existing = raw?.[0] === 0xf7 ? raw.subarray(1) : raw;
+  const version = existing?.[0] ?? CONFIG_BODY_VERSION;
+  const size = existing && version === LEGACY_CONFIG_BODY_VERSION ? existing.length : CONFIG_BODY_SIZE;
+  const bytes = new Uint8Array(Math.min(size, FEATURE_REPORT_PAYLOAD_SIZE - 1));
+  if (existing) {
+    bytes.set(existing.subarray(0, bytes.length));
+  }
   const view = new DataView(bytes.buffer);
-  view.setUint8(0, CONFIG_BODY_VERSION);
+  view.setUint8(0, version);
   view.setFloat32(1, config.hapticsGain, true);
   view.setUint8(5, config.speakerVolume);
   view.setUint8(6, config.headsetVolume);
@@ -179,8 +182,13 @@ export function encodeConfigBody(config: ConfigBody): Uint8Array<ArrayBuffer> {
   view.setUint8(21, config.statusGpioMode);
   view.setUint8(22, config.packetMode);
   view.setUint8(23, config.disconnectOnDock ? 1 : 0);
-  view.setUint8(24, config.sleepOnDock ? 1 : 0);
-  view.setUint8(25, config.ledBrightness);
+  if (bytes.length >= TOUCHPAD_OFFSET) {
+    view.setUint8(24, config.sleepOnDock ? 1 : 0);
+  }
+  // Only v6 identifies which byte holds brightness. Leave other settings intact.
+  if (version === CONFIG_BODY_VERSION && config.ledBrightness !== null) {
+    view.setUint8(LED_BRIGHTNESS_OFFSET, config.ledBrightness);
+  }
   return bytes;
 }
 
@@ -251,7 +259,8 @@ export function validateConfig(config: ConfigBody): ConfigValidationIssue[] {
     issues.push({ field: "packetMode" });
   }
 
-  if (!Number.isInteger(config.ledBrightness) || config.ledBrightness < 0 || config.ledBrightness > 3) {
+  if (config.ledBrightness !== null &&
+      (!Number.isInteger(config.ledBrightness) || config.ledBrightness < 0 || config.ledBrightness > 3)) {
     issues.push({ field: "ledBrightness" });
   }
 
@@ -283,7 +292,9 @@ export function normalizeConfig(config: ConfigBody): ConfigBody {
     packetMode: clampInteger(config.packetMode, 0, 1) as PacketMode,
     disconnectOnDock: Boolean(config.disconnectOnDock),
     sleepOnDock: Boolean(config.sleepOnDock),
-    ledBrightness: clampInteger(config.ledBrightness, 0, 3) as LedBrightnessMode,
+    ledBrightness: config.ledBrightness === null
+      ? null
+      : clampInteger(config.ledBrightness, 0, 3) as LedBrightnessMode,
   };
 }
 
@@ -345,49 +356,32 @@ export class ConfigDecodeError extends Error {
   }
 }
 
-interface DecodedConfigCandidate {
-  version: number;
-  config: ConfigBody;
-}
-
-function decodeAt(bytes: Uint8Array, offset: number): DecodedConfigCandidate | null {
-  const available = bytes.byteLength - offset;
-  if (available < MIN_CONFIG_BODY_SIZE) {
-    return null;
-  }
-
-  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, available);
+function decodeFields(bytes: Uint8Array): ConfigBody {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return {
-    version: view.getUint8(0),
-    config: {
-      hapticsGain: view.getFloat32(1, true),
-      speakerVolume: view.getUint8(5),
-      headsetVolume: view.getUint8(6),
-      speakerGain: view.getUint8(7),
-      inactiveTime: view.getUint8(8),
-      disablePicoLed: view.getUint8(9) === 1,
-      pollingRateMode: view.getUint8(10) as PollingRateMode,
-      audioBufferLength: view.getUint8(11),
-      controllerMode: view.getUint8(12) as ControllerMode,
-      enableUsbSn: view.getUint8(13) === 1,
-      enableKeyboard: view.getUint8(14) === 1,
-      micSelect: view.getUint8(15) as AudioDeviceSelect,
-      speakerSelect: view.getUint8(16) as AudioDeviceSelect,
-      enableWake: view.getUint8(17) === 1,
-      triggerReduce: view.getUint8(18),
-      lockVolume: view.getUint8(19) as LockVolumeMode,
-      statusGpioPin: view.getUint8(20),
-      statusGpioMode: view.getUint8(21) as StatusGpioMode,
-      packetMode: view.getUint8(22) as PacketMode,
-      disconnectOnDock: view.getUint8(23) === 1,
-      sleepOnDock: available >= 25 ? view.getUint8(24) === 1 : false,
-      ledBrightness: available >= 26 ? (view.getUint8(25) as LedBrightnessMode) : 0,
-    },
+    hapticsGain: view.getFloat32(1, true),
+    speakerVolume: view.getUint8(5),
+    headsetVolume: view.getUint8(6),
+    speakerGain: view.getUint8(7),
+    inactiveTime: view.getUint8(8),
+    disablePicoLed: view.getUint8(9) === 1,
+    pollingRateMode: view.getUint8(10) as PollingRateMode,
+    audioBufferLength: view.getUint8(11),
+    controllerMode: view.getUint8(12) as ControllerMode,
+    enableUsbSn: view.getUint8(13) === 1,
+    enableKeyboard: view.getUint8(14) === 1,
+    micSelect: view.getUint8(15) as AudioDeviceSelect,
+    speakerSelect: view.getUint8(16) as AudioDeviceSelect,
+    enableWake: view.getUint8(17) === 1,
+    triggerReduce: view.getUint8(18),
+    lockVolume: view.getUint8(19) as LockVolumeMode,
+    statusGpioPin: view.getUint8(20),
+    statusGpioMode: view.getUint8(21) as StatusGpioMode,
+    packetMode: view.getUint8(22) as PacketMode,
+    disconnectOnDock: view.getUint8(23) === 1,
+    sleepOnDock: bytes.length >= TOUCHPAD_OFFSET && view.getUint8(24) === 1,
+    ledBrightness: bytes[0] === CONFIG_BODY_VERSION ? bytes[LED_BRIGHTNESS_OFFSET] as LedBrightnessMode : null,
   };
-}
-
-function uniqueVersions(versions: number[]): number[] {
-  return [...new Set(versions)];
 }
 
 function toUint8Array(source: ArrayBuffer | DataView | Uint8Array): Uint8Array {

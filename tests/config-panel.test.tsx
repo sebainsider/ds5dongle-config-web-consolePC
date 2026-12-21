@@ -68,3 +68,8 @@ test("renders the new dock, packet, and LED brightness controls", async () => {
     expect(html).toContain(label);
   }
 });
+
+test("hides brightness when the firmware has an ambiguous legacy layout", async () => {
+  const { html, t } = await renderConfigPanel("en", { ledBrightness: null });
+  expect(html).not.toContain(t("config.ledBrightness"));
+});
