@@ -11,13 +11,19 @@ import {
 } from "../protocol/config";
 import {
   BUTTON_REMAP_COUNT,
-  BUTTON_SOURCE_COUNT,
+  BUTTON_DISABLE_ID,
   DEFAULT_BUTTON_REMAP,
   SHORTCUT_COUNT,
+  STICK_REMAP_COUNT,
+  STICK_REMAP_THRESHOLD_MAX,
+  STICK_REMAP_THRESHOLD_MIN,
   ShortcutSlot,
+  StickRemapSlot,
   buttonRemapsEqual,
   createDefaultShortcutSlots,
+  createDefaultStickRemap,
   shortcutSlotsEqual,
+  stickRemapsEqual,
   ButtonProtocolError,
 } from "../protocol/buttons";
 import {
@@ -29,7 +35,12 @@ import {
   webHidAvailable,
 } from "../protocol/ds5BridgeHid";
 import type { AudioActivityState, ControllerModel } from "../protocol/ds5BridgeHid";
-import { decodePressedButtons, resolvePhysicalButton } from "../protocol/controllerState";
+import {
+  decodePressedButtons,
+  observeBatteryState,
+  resolvePhysicalButton,
+  type ControllerBatteryState,
+} from "../protocol/controllerState";
 
 type Operation =
   | "connecting"
@@ -45,7 +56,7 @@ type Operation =
 type SaveState = "idle" | "dirty" | "applied" | "saved";
 type UsbEffectiveConfig = Pick<
   ConfigBody,
-  "pollingRateMode" | "controllerMode" | "enableUsbSn" | "enableKeyboard" | "enableWake"
+  "pollingRateMode" | "controllerMode" | "enableUsbSn" | "enableKeyboard" | "enableWake" | "touchpadMouse"
 >;
 
 const SIGNAL_STRENGTH_REFRESH_INTERVAL_MS = 5_000;
@@ -59,12 +70,14 @@ export interface UseDs5BridgeResult {
   controllerModel: ControllerModel | null;
   deviceLabel: string;
   firmwareVersion: string | null;
+  battery: ControllerBatteryState | null;
   signalStrengthRssi: number | null;
   audioActivity: AudioActivityState | null;
   authorizedDevices: HIDDevice[];
   config: ConfigBody | null;
   draft: ConfigBody;
   buttonRemap: number[];
+  stickRemap: StickRemapSlot[] | null;
   shortcuts: ShortcutSlot[];
   issues: ConfigValidationIssue[];
   saveState: SaveState;
@@ -84,6 +97,7 @@ export interface UseDs5BridgeResult {
   readConfig: () => Promise<void>;
   readButtonSettings: () => Promise<void>;
   setButtonRemap: (source: number, target: number) => void;
+  setStickRemap: (index: number, patch: Partial<StickRemapSlot>) => void;
   resetButtonRemap: () => void;
   saveButtonRemap: () => Promise<void>;
   subscribeControllerButtons: (listener: ControllerButtonListener) => () => void;
@@ -104,12 +118,15 @@ export function useDs5Bridge(): UseDs5BridgeResult {
   const [client, setClient] = useState<Ds5BridgeHidClient | null>(null);
   const [authorizedDevices, setAuthorizedDevices] = useState<HIDDevice[]>([]);
   const [firmwareVersion, setFirmwareVersion] = useState<string | null>(null);
+  const [battery, setBattery] = useState<ControllerBatteryState | null>(null);
   const [signalStrengthRssi, setSignalStrengthRssi] = useState<number | null>(null);
   const [audioActivity, setAudioActivity] = useState<AudioActivityState | null>(null);
   const [config, setConfig] = useState<ConfigBody | null>(null);
   const [draft, setDraft] = useState<ConfigBody>(DEFAULT_CONFIG);
   const [buttonRemap, setButtonRemapState] = useState<number[]>([...DEFAULT_BUTTON_REMAP]);
   const [savedButtonRemap, setSavedButtonRemap] = useState<number[]>([...DEFAULT_BUTTON_REMAP]);
+  const [stickRemap, setStickRemapState] = useState<StickRemapSlot[] | null>(createDefaultStickRemap);
+  const [savedStickRemap, setSavedStickRemap] = useState<StickRemapSlot[] | null>(createDefaultStickRemap);
   const [shortcuts, setShortcuts] = useState<ShortcutSlot[]>(createDefaultShortcutSlots);
   const [buttonListeners, setButtonListeners] = useState<readonly ControllerButtonListener[]>([]);
   const [savedShortcuts, setSavedShortcuts] = useState<ShortcutSlot[]>(createDefaultShortcutSlots);
@@ -127,7 +144,8 @@ export function useDs5Bridge(): UseDs5BridgeResult {
   const issues = useMemo(() => validateConfig(draft), [draft]);
   const isConnected = Boolean(client?.device.opened);
   const isDirty = !configsEqual(config, draft);
-  const isButtonRemapDirty = !buttonRemapsEqual(buttonRemap, savedButtonRemap);
+  const isButtonRemapDirty =
+    !buttonRemapsEqual(buttonRemap, savedButtonRemap) || !stickRemapsEqual(stickRemap, savedStickRemap);
   const areShortcutsDirty = !shortcutSlotsEqual(shortcuts, savedShortcuts);
   const isDefaultConfig = configsEqual(draft, DEFAULT_CONFIG);
   const controllerModel = getControllerModel(client?.device ?? null);
@@ -196,10 +214,12 @@ export function useDs5Bridge(): UseDs5BridgeResult {
   const readButtonSettingsWithClient = useCallback(async (nextClient: Ds5BridgeHidClient) => {
     setOperation("readingButtons");
     try {
-      const nextRemap = await nextClient.readButtonRemap();
+      const nextRemapSettings = await nextClient.readRemapSettings();
       const nextShortcuts = await nextClient.readShortcuts();
-      setSavedButtonRemap(nextRemap);
-      setButtonRemapState([...nextRemap]);
+      setSavedButtonRemap(nextRemapSettings.buttonRemap);
+      setButtonRemapState([...nextRemapSettings.buttonRemap]);
+      setSavedStickRemap(cloneStickRemap(nextRemapSettings.stickRemap));
+      setStickRemapState(cloneStickRemap(nextRemapSettings.stickRemap));
       setSavedShortcuts(nextShortcuts);
       setShortcuts(nextShortcuts.map(cloneShortcut));
       setError(null);
@@ -231,6 +251,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
         clientRef.current = nextClient;
         setClient(nextClient);
         setFirmwareVersion(null);
+        setBattery(null);
         setSignalStrengthRssi(null);
         setAudioActivity(null);
         setError(null);
@@ -408,7 +429,8 @@ export function useDs5Bridge(): UseDs5BridgeResult {
       !clientRef.current?.device.opened ||
       !Number.isInteger(source) ||
       source < 0 ||
-      source >= BUTTON_SOURCE_COUNT ||
+      source === BUTTON_DISABLE_ID ||
+      source >= buttonRemap.length ||
       !Number.isInteger(target) ||
       target < 0 ||
       target >= BUTTON_REMAP_COUNT
@@ -422,13 +444,54 @@ export function useDs5Bridge(): UseDs5BridgeResult {
       return next;
     });
     setSaveState("dirty");
+  }, [buttonRemap.length]);
+
+  const setStickRemap = useCallback((index: number, patch: Partial<StickRemapSlot>) => {
+    if (
+      !clientRef.current?.device.opened ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= STICK_REMAP_COUNT
+    ) {
+      return;
+    }
+
+    setStickRemapState((current) => {
+      if (!current || index >= current.length) {
+        return current;
+      }
+      const nextSlot: StickRemapSlot = { ...current[index] };
+      if (patch.target !== undefined) {
+        if (!Number.isInteger(patch.target) || patch.target < 0 || patch.target >= BUTTON_REMAP_COUNT) {
+          return current;
+        }
+        nextSlot.target = patch.target;
+      }
+      if (patch.threshold !== undefined) {
+        if (!Number.isFinite(patch.threshold)) {
+          return current;
+        }
+        nextSlot.threshold = Math.min(
+          STICK_REMAP_THRESHOLD_MAX,
+          Math.max(STICK_REMAP_THRESHOLD_MIN, Math.round(patch.threshold)),
+        );
+      }
+      if (patch.hold !== undefined) {
+        nextSlot.hold = Boolean(patch.hold);
+      }
+      const next = current.map((slot) => ({ ...slot }));
+      next[index] = nextSlot;
+      return next;
+    });
+    setSaveState("dirty");
   }, []);
 
   const resetButtonRemap = useCallback(() => {
     if (!clientRef.current?.device.opened) {
       return;
     }
-    setButtonRemapState([...DEFAULT_BUTTON_REMAP]);
+    setButtonRemapState((current) => DEFAULT_BUTTON_REMAP.slice(0, current.length));
+    setStickRemapState((current) => (current ? createDefaultStickRemap() : null));
     setSaveState("dirty");
   }, []);
 
@@ -439,9 +502,11 @@ export function useDs5Bridge(): UseDs5BridgeResult {
 
     setOperation("savingRemap");
     try {
-      const applied = await client.applyButtonRemap(buttonRemap);
-      setSavedButtonRemap(applied);
-      setButtonRemapState([...applied]);
+      const applied = await client.applyRemapSettings(buttonRemap, stickRemap);
+      setSavedButtonRemap(applied.buttonRemap);
+      setButtonRemapState([...applied.buttonRemap]);
+      setSavedStickRemap(cloneStickRemap(applied.stickRemap));
+      setStickRemapState(cloneStickRemap(applied.stickRemap));
       setSaveState("saved");
       setError(null);
     } catch (cause) {
@@ -449,7 +514,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
     } finally {
       setOperation(null);
     }
-  }, [buttonRemap, client, isButtonRemapDirty, t]);
+  }, [buttonRemap, client, isButtonRemapDirty, stickRemap, t]);
 
   const subscribeControllerButtons = useCallback((listener: ControllerButtonListener) => {
     setButtonListeners((current) => [...current, listener]);
@@ -568,6 +633,15 @@ export function useDs5Bridge(): UseDs5BridgeResult {
   }, [refreshAuthorizedDevices]);
 
   useEffect(() => {
+    const device = client?.device;
+    if (!device) {
+      return;
+    }
+
+    return observeBatteryState(device, setBattery);
+  }, [client]);
+
+  useEffect(() => {
     if (!client) {
       return;
     }
@@ -592,12 +666,15 @@ export function useDs5Bridge(): UseDs5BridgeResult {
         usbEffectiveConfigRef.current = null;
         setClient(null);
         setFirmwareVersion(null);
+        setBattery(null);
         setSignalStrengthRssi(null);
         setAudioActivity(null);
         setConfig(null);
         setDraft(DEFAULT_CONFIG);
         setSavedButtonRemap([...DEFAULT_BUTTON_REMAP]);
         setButtonRemapState([...DEFAULT_BUTTON_REMAP]);
+        setSavedStickRemap(createDefaultStickRemap());
+        setStickRemapState(createDefaultStickRemap());
         setSavedShortcuts(createDefaultShortcutSlots());
         setShortcuts(createDefaultShortcutSlots());
         setNeedsUsbReconnect(false);
@@ -626,12 +703,14 @@ export function useDs5Bridge(): UseDs5BridgeResult {
     controllerModel,
     deviceLabel,
     firmwareVersion,
+    battery,
     signalStrengthRssi,
     audioActivity,
     authorizedDevices,
     config,
     draft,
     buttonRemap,
+    stickRemap,
     shortcuts,
     issues,
     saveState,
@@ -651,6 +730,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
     readConfig,
     readButtonSettings,
     setButtonRemap,
+    setStickRemap,
     resetButtonRemap,
     saveButtonRemap,
     subscribeControllerButtons,
@@ -696,6 +776,7 @@ function pickUsbEffectiveConfig(config: ConfigBody): UsbEffectiveConfig {
     enableUsbSn: config.enableUsbSn,
     enableKeyboard: config.enableKeyboard,
     enableWake: config.enableWake,
+    touchpadMouse: config.touchpadMouse,
   };
 }
 
@@ -709,7 +790,9 @@ function usbEffectiveConfigChanged(current: UsbEffectiveConfig | null, next: Con
     current.controllerMode !== next.controllerMode ||
     current.enableUsbSn !== next.enableUsbSn ||
     current.enableKeyboard !== next.enableKeyboard ||
-    current.enableWake !== next.enableWake
+    current.enableWake !== next.enableWake ||
+    // Turning the mouse on or off changes the USB descriptors; switching mode does not.
+    (current.touchpadMouse !== 0) !== (next.touchpadMouse !== 0)
   );
 }
 
@@ -753,4 +836,8 @@ function cloneShortcut(shortcut: ShortcutSlot): ShortcutSlot {
     ...shortcut,
     payload: [...shortcut.payload] as [number, number, number],
   };
+}
+
+function cloneStickRemap(stickRemap: readonly StickRemapSlot[] | null): StickRemapSlot[] | null {
+  return stickRemap ? stickRemap.map((slot) => ({ ...slot })) : null;
 }

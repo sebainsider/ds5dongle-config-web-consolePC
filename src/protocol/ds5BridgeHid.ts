@@ -1,22 +1,26 @@
 import {
   ConfigBody,
-  CONFIG_BODY_VERSION,
   FEATURE_REPORT_PAYLOAD_SIZE,
   decodeConfigBody,
   encodeConfigBody,
 } from "./config";
 import {
   ButtonProtocolError,
+  RemapReportData,
   ShortcutSlot,
+  StickRemapSlot,
   buttonRemapsEqual,
   decodeButtonRemap,
+  decodeRemapReport,
   decodeShortcutSlots,
   encodeButtonRemap,
+  encodeRemapReport,
   encodeShortcutSlots,
   REPORT_BUTTON_REMAP,
   REPORT_BUTTON_SHORTCUT,
   SHORTCUT_FLAG_MODIFIER_HOLD,
   shortcutSlotsEqual,
+  stickRemapsEqual,
 } from "./buttons";
 
 export const SONY_VENDOR_ID = 0x054c;
@@ -35,7 +39,6 @@ const REPORT_GET_CONFIG = 0xf7;
 const REPORT_GET_FIRMWARE_VERSION = 0xf8;
 const REPORT_GET_SIGNAL_STRENGTH = 0xf9;
 const CMD_UPDATE_CONFIG = 0x01;
-const CMD_UPDATE_CONFIG_V6 = 0x06;
 const CMD_SAVE_TO_FLASH = 0x02;
 const CMD_RECONNECT_USB = 0x03;
 const CMD_SHORTCUT_LEARNING = 0x05;
@@ -121,6 +124,11 @@ export class Ds5BridgeHidClient {
     return decodeButtonRemap(await this.device.receiveFeatureReport(REPORT_BUTTON_REMAP));
   }
 
+  async readRemapSettings(): Promise<RemapReportData> {
+    await this.open();
+    return decodeRemapReport(await this.device.receiveFeatureReport(REPORT_BUTTON_REMAP));
+  }
+
   async readShortcuts(): Promise<ShortcutSlot[]> {
     await this.open();
     return decodeShortcutSlots(await this.device.receiveFeatureReport(REPORT_BUTTON_SHORTCUT));
@@ -128,9 +136,8 @@ export class Ds5BridgeHidClient {
 
   async applyConfig(config: ConfigBody): Promise<ConfigBody> {
     await this.open();
-    const current = await this.device.receiveFeatureReport(REPORT_GET_CONFIG);
-    const body = encodeConfigBody(config, current);
-    const report = commandReport(body[0] === CONFIG_BODY_VERSION ? CMD_UPDATE_CONFIG_V6 : CMD_UPDATE_CONFIG);
+    const body = encodeConfigBody(config);
+    const report = commandReport(CMD_UPDATE_CONFIG);
     report.set(body, 1);
     await this.device.sendFeatureReport(REPORT_SET_CONFIG, report);
     await settleFeatureReport();
@@ -138,21 +145,31 @@ export class Ds5BridgeHidClient {
   }
 
   async applyButtonRemap(remap: readonly number[]): Promise<number[]> {
+    const applied = await this.applyRemapSettings(remap, null);
+    return applied.buttonRemap;
+  }
+
+  async applyRemapSettings(
+    remap: readonly number[],
+    stickRemap: readonly StickRemapSlot[] | null = null,
+  ): Promise<RemapReportData> {
     await this.open();
     // The HID descriptor declares report 0xFA as a 63-byte feature report.
-    // Pad the 28-byte remap table because some host HID stacks reject short writes.
+    // Pad the remap table because some host HID stacks reject short writes.
     const report = new Uint8Array(new ArrayBuffer(FEATURE_REPORT_PAYLOAD_SIZE));
-    report.set(encodeButtonRemap(remap));
+    report.set(encodeRemapReport(remap, stickRemap));
     await this.device.sendFeatureReport(REPORT_BUTTON_REMAP, report);
     await settleFeatureReport();
 
-    const applied = await this.readButtonRemap();
-    if (!buttonRemapsEqual(applied, remap)) {
+    const applied = await this.readRemapSettings();
+    const stickMatches =
+      stickRemap === null ? true : stickRemapsEqual(applied.stickRemap, stickRemap);
+    if (!buttonRemapsEqual(applied.buttonRemap, remap) || !stickMatches) {
       throw new ButtonProtocolError("remapVerificationFailed", {});
     }
 
     await this.saveToFlash();
-    return this.readButtonRemap();
+    return this.readRemapSettings();
   }
 
   async applyShortcuts(shortcuts: readonly ShortcutSlot[]): Promise<ShortcutSlot[]> {
