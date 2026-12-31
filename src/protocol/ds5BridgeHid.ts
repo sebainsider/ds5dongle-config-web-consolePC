@@ -41,6 +41,7 @@ const REPORT_GET_SIGNAL_STRENGTH = 0xf9;
 const CMD_UPDATE_CONFIG = 0x01;
 const CMD_SAVE_TO_FLASH = 0x02;
 const CMD_RECONNECT_USB = 0x03;
+const CMD_REBOOT_BOOTSEL = 0x04;
 const CMD_SHORTCUT_LEARNING = 0x05;
 const HID_SET_REPORT_DELAY_MS = 50;
 
@@ -52,6 +53,7 @@ export interface AudioActivityState {
 export interface SignalStrengthReport {
   rssi: number | null;
   audioActivity: AudioActivityState | null;
+  supportsBootsel: boolean;
 }
 
 export class Ds5BridgeHidClient {
@@ -202,6 +204,11 @@ export class Ds5BridgeHidClient {
     await this.device.sendFeatureReport(REPORT_SET_CONFIG, commandReport(CMD_RECONNECT_USB));
   }
 
+  async rebootToBootsel(): Promise<void> {
+    await this.open();
+    await this.device.sendFeatureReport(REPORT_SET_CONFIG, commandReport(CMD_REBOOT_BOOTSEL));
+  }
+
   /**
    * Tells the firmware that the UI is capturing a controller trigger, so it
    * pauses shortcut output and the captured press does not fire its own action.
@@ -304,22 +311,23 @@ function decodeSignalStrength(source: ArrayBuffer | DataView | Uint8Array): Sign
   return {
     rssi: null,
     audioActivity: null,
+    supportsBootsel: false,
   };
 }
 
 function decodeSignalStrengthAtOffset(bytes: Uint8Array, offset: number): SignalStrengthReport {
   const rssi = toInt8(bytes[offset]);
   const flags = bytes[offset + 1];
+  const validFlags = flags !== undefined && isAudioActivityFlags(flags);
+  // Bytes 2 and 3 are speaker diagnostics. Older firmware omits the capability byte.
+  const capabilities = bytes[offset + 4] ?? 0;
 
   return {
     rssi: rssi >= -128 && rssi <= 0 ? rssi : null,
-    audioActivity:
-      flags === undefined || !isAudioActivityFlags(flags)
-        ? null
-        : {
-            speakerActive: Boolean(flags & 0x02),
-            micActive: Boolean(flags & 0x01),
-          },
+    audioActivity: validFlags
+      ? { speakerActive: Boolean(flags & 0x02), micActive: Boolean(flags & 0x01) }
+      : null,
+    supportsBootsel: validFlags && (capabilities & 0x01) !== 0,
   };
 }
 

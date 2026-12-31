@@ -88,6 +88,7 @@ export default function App() {
             onConnect={bridge.connect}
             onConnectAuthorized={bridge.connectAuthorized}
             onReconnect={bridge.reconnectUsb}
+            onRebootToBootsel={bridge.rebootToBootsel}
             needsReconnect={bridge.needsUsbReconnect}
           />
           {activePage === "config" && (

@@ -34,7 +34,7 @@ import {
   getDeviceLabel,
   webHidAvailable,
 } from "../protocol/ds5BridgeHid";
-import type { AudioActivityState, ControllerModel } from "../protocol/ds5BridgeHid";
+import type { AudioActivityState, ControllerModel, SignalStrengthReport } from "../protocol/ds5BridgeHid";
 import {
   decodePressedButtons,
   observeBatteryState,
@@ -52,6 +52,7 @@ type Operation =
   | "savingRemap"
   | "savingShortcuts"
   | "reconnecting"
+  | "rebootingToBootsel"
   | null;
 type SaveState = "idle" | "dirty" | "applied" | "saved";
 type UsbEffectiveConfig = Pick<
@@ -108,6 +109,7 @@ export interface UseDs5BridgeResult {
   saveShortcuts: () => Promise<void>;
   saveToFlash: () => Promise<void>;
   reconnectUsb: () => Promise<void>;
+  rebootToBootsel?: () => Promise<void>;
   resetToDefaults: () => Promise<void>;
   clearError: () => void;
 }
@@ -119,8 +121,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
   const [authorizedDevices, setAuthorizedDevices] = useState<HIDDevice[]>([]);
   const [firmwareVersion, setFirmwareVersion] = useState<string | null>(null);
   const [battery, setBattery] = useState<ControllerBatteryState | null>(null);
-  const [signalStrengthRssi, setSignalStrengthRssi] = useState<number | null>(null);
-  const [audioActivity, setAudioActivity] = useState<AudioActivityState | null>(null);
+  const [signalReport, setSignalReport] = useState<SignalStrengthReport | null>(null);
   const [config, setConfig] = useState<ConfigBody | null>(null);
   const [draft, setDraft] = useState<ConfigBody>(DEFAULT_CONFIG);
   const [buttonRemap, setButtonRemapState] = useState<number[]>([...DEFAULT_BUTTON_REMAP]);
@@ -135,6 +136,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
   const [error, setError] = useState<string | null>(null);
   const [needsUsbReconnect, setNeedsUsbReconnect] = useState(false);
   const clientRef = useRef<Ds5BridgeHidClient | null>(null);
+  const bootselClientRef = useRef<Ds5BridgeHidClient | null>(null);
   const configRef = useRef<ConfigBody | null>(null);
   const draftRef = useRef<ConfigBody>(DEFAULT_CONFIG);
   const usbEffectiveConfigRef = useRef<UsbEffectiveConfig | null>(null);
@@ -232,13 +234,11 @@ export function useDs5Bridge(): UseDs5BridgeResult {
     try {
       const nextSignalStrength = await nextClient.readSignalStrength();
       if (clientRef.current === nextClient) {
-        setSignalStrengthRssi(nextSignalStrength.rssi);
-        setAudioActivity(nextSignalStrength.audioActivity);
+        setSignalReport(nextSignalStrength);
       }
     } catch {
       if (clientRef.current === nextClient) {
-        setSignalStrengthRssi(null);
-        setAudioActivity(null);
+        setSignalReport(null);
       }
     }
   }, []);
@@ -252,8 +252,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
         setClient(nextClient);
         setFirmwareVersion(null);
         setBattery(null);
-        setSignalStrengthRssi(null);
-        setAudioActivity(null);
+        setSignalReport(null);
         setError(null);
       } finally {
         setOperation(null);
@@ -408,6 +407,34 @@ export function useDs5Bridge(): UseDs5BridgeResult {
       setOperation(null);
     }
   }, [client, t]);
+
+  const rebootToBootsel = useCallback(async () => {
+    if (!client?.device.opened || clientRef.current !== client || !signalReport?.supportsBootsel ||
+        operation || bootselClientRef.current || !window.confirm(t("actions.bootselConfirm"))) {
+      return;
+    }
+
+    bootselClientRef.current = client;
+    setOperation("rebootingToBootsel");
+    setError(null);
+    let failure = t("errors.bootselUnconfirmed");
+    try {
+      await client.rebootToBootsel();
+    } catch (cause) {
+      failure = errorMessage(cause, t);
+    }
+
+    // A reset can interrupt SET_REPORT before WebHID dispatches the disconnect.
+    // A write completion or rejection alone cannot confirm a reboot.
+    if (bootselClientRef.current === client) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 2_000));
+    }
+    if (bootselClientRef.current === client) {
+      bootselClientRef.current = null;
+      setOperation(null);
+      setError(failure);
+    }
+  }, [client, operation, signalReport?.supportsBootsel, t]);
 
   const setDraftField = useCallback(
     <Key extends keyof ConfigBody>(field: Key, value: ConfigBody[Key]) => {
@@ -667,8 +694,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
         setClient(null);
         setFirmwareVersion(null);
         setBattery(null);
-        setSignalStrengthRssi(null);
-        setAudioActivity(null);
+        setSignalReport(null);
         setConfig(null);
         setDraft(DEFAULT_CONFIG);
         setSavedButtonRemap([...DEFAULT_BUTTON_REMAP]);
@@ -679,7 +705,12 @@ export function useDs5Bridge(): UseDs5BridgeResult {
         setShortcuts(createDefaultShortcutSlots());
         setNeedsUsbReconnect(false);
         setSaveState("idle");
-        setError(t("errors.disconnected"));
+        if (bootselClientRef.current === client) {
+          bootselClientRef.current = null;
+          setOperation(null);
+        } else {
+          setError(t("errors.disconnected"));
+        }
       }
       void refreshAuthorizedDevices();
     };
@@ -704,8 +735,8 @@ export function useDs5Bridge(): UseDs5BridgeResult {
     deviceLabel,
     firmwareVersion,
     battery,
-    signalStrengthRssi,
-    audioActivity,
+    signalStrengthRssi: signalReport?.rssi ?? null,
+    audioActivity: signalReport?.audioActivity ?? null,
     authorizedDevices,
     config,
     draft,
@@ -741,6 +772,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
     saveShortcuts,
     saveToFlash,
     reconnectUsb,
+    rebootToBootsel: signalReport?.supportsBootsel ? rebootToBootsel : undefined,
     resetToDefaults,
     clearError: () => setError(null),
   };
@@ -766,6 +798,8 @@ function operationLabel(operation: Exclude<Operation, null>, t: (key: string) =>
       return t("status.savingShortcuts");
     case "reconnecting":
       return t("status.reconnecting");
+    case "rebootingToBootsel":
+      return t("status.rebootingToBootsel");
   }
 }
 

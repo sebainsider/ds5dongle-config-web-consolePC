@@ -5,6 +5,7 @@ import {
   BatteryLow,
   BatteryMedium,
   BatteryWarning,
+  HardDriveDownload,
   Power,
   Usb,
 } from "lucide-react";
@@ -20,6 +21,7 @@ interface DeviceStripProps {
   statusText: string;
   needsReconnect: boolean;
   onReconnect: () => void;
+  onRebootToBootsel?: () => void;
   deviceLabel: string;
   firmwareVersion: string | null;
   battery: ControllerBatteryState | null;
@@ -37,6 +39,7 @@ export function DeviceStrip({
   statusText,
   needsReconnect,
   onReconnect,
+  onRebootToBootsel,
   deviceLabel,
   firmwareVersion,
   battery,
@@ -88,6 +91,13 @@ export function DeviceStrip({
           </div>
         </div>
         <div className="device-actions">
+          {connected && onRebootToBootsel && (
+            <Button type="button" variant="outlined" color="warning"
+              onClick={onRebootToBootsel} disabled={isBusy}>
+              <HardDriveDownload size={18} />
+              {t("actions.bootsel")}
+            </Button>
+          )}
           {connected && (
             <Button type="button" variant={needsReconnect ? "contained" : "outlined"}
               onClick={onReconnect} disabled={isBusy} title={t("actions.reconnectTitle")}>
