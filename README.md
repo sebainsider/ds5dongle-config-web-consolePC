@@ -1,12 +1,18 @@
 # DS5Dongle-Config-Web
 
+**[Open the configurator](https://ds5dongle-config-web-xi.vercel.app/#config/system)**
+· [Matching firmware](https://github.com/sebainsider/DS5Dongle_ConsolePC/releases/tag/dev-ondock-1)
+· [Dock event protocol](https://github.com/sebainsider/DS5Dongle_ConsolePC/blob/dev-ondock-1/docs/dock-events.md)
+
 ## 致谢
 
 - [daidr/dualsense-tester](https://github.com/daidr/dualsense-tester)
 
 All code were written by GPT-5.5 xhigh
 
-Web Config for DS5Dongle v0.8.1
+This fork of [awalol's configurator](https://github.com/awalol/ds5dongle-config-web)
+supports the OnDock baseline and earlier firmware. The web app checks which
+features the connected dongle advertises before enabling their controls.
 
 
 ## Development
