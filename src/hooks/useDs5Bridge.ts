@@ -57,7 +57,7 @@ type Operation =
 type SaveState = "idle" | "dirty" | "applied" | "saved";
 type UsbEffectiveConfig = Pick<
   ConfigBody,
-  "pollingRateMode" | "controllerMode" | "enableUsbSn" | "enableKeyboard" | "enableWake" | "touchpadMouse"
+  "pollingRateMode" | "controllerMode" | "enableUsbSn" | "enableKeyboard" | "enableWake" | "touchpadMouse" | "dockEvents"
 >;
 
 const SIGNAL_STRENGTH_REFRESH_INTERVAL_MS = 5_000;
@@ -810,6 +810,7 @@ function pickUsbEffectiveConfig(config: ConfigBody): UsbEffectiveConfig {
     enableUsbSn: config.enableUsbSn,
     enableKeyboard: config.enableKeyboard,
     enableWake: config.enableWake,
+    dockEvents: config.dockEvents,
     touchpadMouse: config.touchpadMouse,
   };
 }
@@ -825,6 +826,7 @@ function usbEffectiveConfigChanged(current: UsbEffectiveConfig | null, next: Con
     current.enableUsbSn !== next.enableUsbSn ||
     current.enableKeyboard !== next.enableKeyboard ||
     current.enableWake !== next.enableWake ||
+    current.dockEvents !== next.dockEvents ||
     // Turning the mouse on or off changes the USB descriptors; switching mode does not.
     (current.touchpadMouse !== 0) !== (next.touchpadMouse !== 0)
   );

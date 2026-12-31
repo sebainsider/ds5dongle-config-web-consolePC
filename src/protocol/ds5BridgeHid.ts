@@ -1,7 +1,7 @@
 import {
   ConfigBody,
   FEATURE_REPORT_PAYLOAD_SIZE,
-  decodeConfigBody,
+  decodeConfigReport,
   encodeConfigBody,
 } from "./config";
 import {
@@ -57,6 +57,8 @@ export interface SignalStrengthReport {
 }
 
 export class Ds5BridgeHidClient {
+  supportsDockEvents = false;
+
   constructor(public readonly device: HIDDevice) {}
 
   static isSupportedDevice(device: HIDDevice): boolean {
@@ -106,7 +108,9 @@ export class Ds5BridgeHidClient {
   async readConfig(): Promise<ConfigBody> {
     await this.open();
     const report = await this.device.receiveFeatureReport(REPORT_GET_CONFIG);
-    return decodeConfigBody(report);
+    const { config, supportsDockEvents } = decodeConfigReport(report);
+    this.supportsDockEvents = supportsDockEvents;
+    return config;
   }
 
   async readFirmwareVersion(): Promise<string> {
