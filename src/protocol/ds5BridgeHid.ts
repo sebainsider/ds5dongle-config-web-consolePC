@@ -54,6 +54,7 @@ export interface SignalStrengthReport {
   rssi: number | null;
   audioActivity: AudioActivityState | null;
   supportsBootsel: boolean;
+  supportsOnReconnect: boolean;
 }
 
 export class Ds5BridgeHidClient {
@@ -316,6 +317,7 @@ function decodeSignalStrength(source: ArrayBuffer | DataView | Uint8Array): Sign
     rssi: null,
     audioActivity: null,
     supportsBootsel: false,
+    supportsOnReconnect: false,
   };
 }
 
@@ -332,6 +334,7 @@ function decodeSignalStrengthAtOffset(bytes: Uint8Array, offset: number): Signal
       ? { speakerActive: Boolean(flags & 0x02), micActive: Boolean(flags & 0x01) }
       : null,
     supportsBootsel: validFlags && (capabilities & 0x01) !== 0,
+    supportsOnReconnect: validFlags && (capabilities & 0x02) !== 0,
   };
 }
 

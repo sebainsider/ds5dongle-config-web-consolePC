@@ -170,6 +170,7 @@ export const fr = {
     dockEventsConnect: "Connectez votre adaptateur pour vérifier la prise en charge de OnDock et OnUndock.",
     dockEventsUpgrade: "Mettez à jour le micrologiciel de l’adaptateur pour activer OnDock et OnUndock.",
     dockEventsTiming: "OnDock après 1 s sur le dock. OnUndock 200 ms après le retrait.",
+    dockEventsWithReconnect: "OnDock après 1 s. OnUndock 200 ms après le retrait si la manette reste connectée. OnReconnect à la reconnexion Bluetooth.",
     disablePicoLed: "Désactiver la LED Pico",
     lightbarColor: "Couleur de la barre lumineuse",
     restoreLightbar: "Rétablir le jaune par défaut",

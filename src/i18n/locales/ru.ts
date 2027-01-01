@@ -169,6 +169,7 @@ export const ru = {
     dockEventsConnect: "Подключите адаптер для проверки поддержки OnDock и OnUndock.",
     dockEventsUpgrade: "Обновите прошивку адаптера, чтобы включить OnDock и OnUndock.",
     dockEventsTiming: "OnDock через 1 с после установки, OnUndock через 200 мс после снятия.",
+    dockEventsWithReconnect: "OnDock через 1 с. OnUndock через 200 мс после снятия при активном соединении. OnReconnect при повторном подключении по Bluetooth.",
     disablePicoLed: "Отключить светодиод Pico",
     lightbarColor: "Цвет подсветки",
     restoreLightbar: "Вернуть стандартный жёлтый цвет",

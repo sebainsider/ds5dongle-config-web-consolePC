@@ -11,6 +11,7 @@ import { DEFAULT_CONFIG, type ConfigBody } from "../src/protocol/config";
 
 async function renderConfigPanel(
   language: string, group: ConfigGroup, overrides: Partial<ConfigBody> = {}, supportsDockEvents: boolean | null = false,
+  supportsOnReconnect = false,
 ) {
   const i18n = createInstance();
   await i18n.init({
@@ -21,6 +22,7 @@ async function renderConfigPanel(
   });
   const bridge = {
     client: supportsDockEvents === null ? null : { supportsDockEvents },
+    supportsOnReconnect,
     config: supportsDockEvents === null ? null : { ...DEFAULT_CONFIG, ...overrides },
     draft: { ...DEFAULT_CONFIG, ...overrides },
     issues: [],
@@ -93,6 +95,12 @@ test("System shows Dock Events before connection and explains why older firmware
     expect(dockSwitch(html)).toContain('aria-checked="true"');
     expect(dockSwitch(html)).not.toContain("disabled");
     expect(html).toContain(t("config.dockEventsTiming"));
+    expect(html).not.toContain("OnReconnect");
+    const current = await renderConfigPanel(language, "system", { dockEvents: true }, true, true);
+    expect(current.html).toContain(t("config.dockEventsWithReconnect"));
+    expect(current.html).toContain("OnReconnect");
+    expect(dockSwitch(current.html)).toContain('aria-checked="true"');
+    expect((await renderConfigPanel(language, "system", {}, false, true)).html).not.toContain("OnReconnect");
     expect(t("config.help.dockEvents")).toContain("USB");
     const legacy = await renderConfigPanel(language, "system");
     expect(dockSwitch(legacy.html)).toContain("disabled");

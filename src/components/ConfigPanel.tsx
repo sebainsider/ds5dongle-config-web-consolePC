@@ -213,7 +213,9 @@ export function ConfigPanel({ bridge, group }: ConfigPanelProps) {
       ? t("config.dockEventsConnect")
       : bridge.config && !supportsDockEvents
         ? t("config.dockEventsUpgrade")
-        : t("config.dockEventsTiming");
+        : supportsDockEvents && bridge.supportsOnReconnect
+          ? t("config.dockEventsWithReconnect")
+          : t("config.dockEventsTiming");
     return (
       <div className="config-sections config-sections-three">
         <Section icon={Usb} title={t("config.sections.compatibility")}>

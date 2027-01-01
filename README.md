@@ -1,8 +1,8 @@
 # DS5Dongle-Config-Web
 
 **[Open the configurator](https://ds5dongle-config-web-xi.vercel.app/#config/system)**
-· [Matching firmware](https://github.com/sebainsider/DS5Dongle_ConsolePC/releases/tag/dev-ondock-1)
-· [Dock event protocol](https://github.com/sebainsider/DS5Dongle_ConsolePC/blob/dev-ondock-1/docs/dock-events.md)
+· [Matching firmware](https://github.com/sebainsider/DS5Dongle_ConsolePC/releases/tag/dev-reconnect-1)
+· [Dock event protocol](https://github.com/sebainsider/DS5Dongle_ConsolePC/blob/dev-reconnect-1/docs/dock-events.md)
 
 ## 致谢
 
@@ -11,7 +11,7 @@
 All code were written by GPT-5.5 xhigh
 
 This fork of [awalol's configurator](https://github.com/awalol/ds5dongle-config-web)
-supports the OnDock baseline and earlier firmware. The web app checks which
+supports OnReconnect, the OnDock baseline and earlier firmware. The web app checks which
 features the connected dongle advertises before enabling their controls.
 
 
@@ -32,6 +32,9 @@ to persist it, then **Reconnect USB**. The configurator can be closed afterward.
 
 OnDock requires 1 s of contact. OnUndock requires 200 ms off the dock with the
 controller still connected. Sleep and disconnect remain separate preferences.
+On firmware advertising bit 1 of status payload byte 4, the same switch also
+enables OnReconnect when a paired controller reconnects over Bluetooth.
+The **Reconnect USB** command alone does not trigger this event.
 The switch remains visible while disconnected. If the v5 configuration read
 lacks the marker at body offset 42, the switch stays disabled with a firmware
 update hint. Offset 41 holds the setting, which defaults to off.

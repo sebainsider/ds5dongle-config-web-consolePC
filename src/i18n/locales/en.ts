@@ -169,6 +169,7 @@ export const en = {
     dockEventsConnect: "Connect your dongle to check support for OnDock and OnUndock.",
     dockEventsUpgrade: "Update the dongle firmware to enable OnDock and OnUndock.",
     dockEventsTiming: "OnDock after 1 s on the dock. OnUndock after 200 ms off it.",
+    dockEventsWithReconnect: "OnDock after 1 s. OnUndock after 200 ms if still connected. OnReconnect when the controller reconnects via Bluetooth.",
     disablePicoLed: "Disable Pico LED",
     lightbarColor: "Light bar color",
     restoreLightbar: "Restore default yellow",

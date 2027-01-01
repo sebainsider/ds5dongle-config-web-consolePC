@@ -73,6 +73,7 @@ export interface UseDs5BridgeResult {
   firmwareVersion: string | null;
   battery: ControllerBatteryState | null;
   signalStrengthRssi: number | null;
+  supportsOnReconnect: boolean;
   audioActivity: AudioActivityState | null;
   authorizedDevices: HIDDevice[];
   config: ConfigBody | null;
@@ -736,6 +737,7 @@ export function useDs5Bridge(): UseDs5BridgeResult {
     firmwareVersion,
     battery,
     signalStrengthRssi: signalReport?.rssi ?? null,
+    supportsOnReconnect: signalReport?.supportsOnReconnect ?? false,
     audioActivity: signalReport?.audioActivity ?? null,
     authorizedDevices,
     config,

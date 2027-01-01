@@ -23,6 +23,7 @@ test("BOOTSEL uses bit 0 of status byte 4, with or without the HID report ID", a
       rssi: -52,
       audioActivity: { speakerActive: true, micActive: false },
       supportsBootsel: true,
+      supportsOnReconnect: true,
     });
     for (const payload of [
       [-52, 0x83, 1, 101],       // Legacy speaker diagnostics, no capabilities.
@@ -33,6 +34,18 @@ test("BOOTSEL uses bit 0 of status byte 4, with or without the HID report ID", a
     ]) {
       expect((await readStatus([...prefix, ...payload])).supportsBootsel).toBe(false);
     }
+  }
+});
+
+test("OnReconnect is advertised independently of BOOTSEL and legacy status padding", async () => {
+  for (const prefix of [[], [0xf9]]) {
+    for (const caps of [0, 1, 2, 3]) {
+      const report = await readStatus([...prefix, -52, 0x80, 0, 0, caps]);
+      expect(report.supportsOnReconnect).toBe(Boolean(caps & 2));
+      expect(report.supportsBootsel).toBe(Boolean(caps & 1));
+    }
+    expect((await readStatus([...prefix, -52, 0x82])).supportsOnReconnect).toBe(false);
+    expect((await readStatus([...prefix, -52, 0, 0, 0, 2])).supportsOnReconnect).toBe(false);
   }
 });
 

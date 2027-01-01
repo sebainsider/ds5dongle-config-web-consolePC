@@ -169,6 +169,7 @@ export const zh = {
     dockEventsConnect: "请连接适配器以检查是否支持 OnDock 和 OnUndock。",
     dockEventsUpgrade: "请更新适配器固件以启用 OnDock 和 OnUndock。",
     dockEventsTiming: "放上底座 1 秒后触发 OnDock，离开底座 200 毫秒后触发 OnUndock。",
+    dockEventsWithReconnect: "放上底座 1 秒后触发 OnDock。保持连接时，离开底座 200 毫秒后触发 OnUndock。蓝牙重新连接后触发 OnReconnect。",
     disablePicoLed: "禁用 Pico LED",
     lightbarColor: "灯条颜色",
     restoreLightbar: "恢复默认黄色",
